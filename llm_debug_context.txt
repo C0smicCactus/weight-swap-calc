@@ -1,0 +1,449 @@
+================================================================
+File: package.json
+================================================================
+{
+	"name": "weight-swap-calc",
+	"private": true,
+	"version": "0.0.1",
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json --watch"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-auto": "^7.0.1",
+		"@sveltejs/kit": "^2.63.0",
+		"@sveltejs/vite-plugin-svelte": "^7.1.2",
+		"svelte": "^5.56.1",
+		"svelte-check": "^4.6.0",
+		"typescript": "^6.0.3",
+		"vite": "^8.0.16"
+	}
+}
+
+
+
+================================================================
+File: vite.config.js
+================================================================
+import adapter from '@sveltejs/adapter-auto';
+import { sveltekit } from '@sveltejs/kit/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [
+		sveltekit({
+			compilerOptions: {
+				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+
+			// adapter-auto only supports some environments, see https://svelte.dev/docs/kit/adapter-auto for a list.
+			// If your environment is not supported, or you settled on a specific environment, switch out the adapter.
+			// See https://svelte.dev/docs/kit/adapters for more information about adapters.
+			adapter: adapter()
+		})
+	]
+});
+
+
+
+================================================================
+File: src/app.html
+================================================================
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
+
+
+
+================================================================
+File: src/components/BarSelector.svelte
+================================================================
+<script>
+    let { barWeight = $bindable() } = $props();
+</script>
+
+<div class="selector">
+    <button class:active={barWeight === 20} onclick={() => barWeight = 20}>20 kg Bar</button>
+    <button class:active={barWeight === 15} onclick={() => barWeight = 15}>15 kg Bar</button>
+</div>
+
+<style>
+    .selector {
+        display: flex;
+        background: #333;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    button {
+        flex: 1;
+        padding: 12px;
+        background: transparent;
+        border: none;
+        color: #888;
+        font-weight: bold;
+        cursor: pointer;
+        transition: 0.2s;
+    }
+    button.active {
+        background: #ff9800; /* Orange */
+        color: #111;
+    }
+</style>
+
+
+
+================================================================
+File: src/components/Inventory.svelte
+================================================================
+<script>
+    let { inventory = $bindable() } = $props();
+    let expanded = $state(false);
+</script>
+
+<div class="inventory-card">
+    <button class="toggle" onclick={() => expanded = !expanded}>
+        📦 Plate Inventory (per side)
+        <span>{expanded ? '▲' : '▼'}</span>
+    </button>
+    {#if expanded}
+        <div class="items">
+            {#each inventory as plate (plate.weight)}
+                <label class="plate-item">
+                    <span>{plate.weight} kg</span>
+                    <input type="checkbox" bind:checked={plate.available} />
+                </label>
+            {/each}
+        </div>
+    {/if}
+</div>
+
+<style>
+    .inventory-card { background: #333; border-radius: 8px; }
+    .toggle {
+        width: 100%; padding: 14px 16px; background: none; border: none;
+        color: white; font-weight: bold; display: flex;
+        justify-content: space-between; cursor: pointer;
+    }
+    .items { padding: 8px 16px; border-top: 1px solid #444; }
+    .plate-item {
+        display: flex; justify-content: space-between;
+        padding: 10px 0; cursor: pointer; color: #eee;
+    }
+    input[type="checkbox"] { accent-color: #ff9800; width: 18px; height: 18px; }
+</style>
+
+
+
+================================================================
+File: src/components/Results.svelte
+================================================================
+<script>
+    let { results, barWeight } = $props();
+
+    function formatPlates(platesObj) {
+        return Object.entries(platesObj)
+            .sort(([w1], [w2]) => Number(w2) - Number(w1))
+            .map(([weight, count]) => `${count} × ${weight} kg`);
+    }
+</script>
+
+<div class="results">
+    {#if results.invalidBar}
+        <div class="warning red">⚠️ Weight cannot be less than the bar ({barWeight} kg).</div>
+    {:else}
+        {#if results.oddDistribution}
+            <div class="warning orange">⚠️ Odd plate distribution detected. Weights may not balance evenly.</div>
+        {/if}
+
+        {#if !results.baseAssignment.exactMatch}
+            <div class="warning amber">⚠️ Exact base weight achievable. Shortfall: {results.baseAssignment.shortfall} kg.</div>
+        {/if}
+
+        <!-- 1. Lighter Person Setup -->
+        <div class="card base-card">
+            <h3>🟢 Base Setup (Lighter: {results.lighterTotal} kg)</h3>
+            <p class="subtitle">Keep these plates on the bar at all times:</p>
+            {#if Object.keys(results.baseAssignment.plates).length === 0}
+                <p class="empty-plates">No plates needed (Bar only)</p>
+            {:else}
+                <ul>
+                    {#each formatPlates(results.baseAssignment.plates) as line}
+                        <li>{line}</li>
+                    {/each}
+                </ul>
+            {/if}
+        </div>
+
+        <!-- 2. Heavier Person Transition -->
+        {#if results.heavierTotal > results.lighterTotal}
+            <div class="card delta-card">
+                <h3>➕ Transition (Heavier: {results.heavierTotal} kg)</h3>
+                <p class="subtitle">Add / Remove these for the heavier partner:</p>
+                <ul>
+                    {#each formatPlates(results.deltaAssignment.plates) as line}
+                        <li>{line}</li>
+                    {/each}
+                </ul>
+            </div>
+        {:else if results.heavierTotal === results.lighterTotal && results.lighterTotal > 0}
+            <div class="card ready-card">
+                <h3>✅ Bar is ready!</h3>
+                <p>You both lift the same weight. No changes needed.</p>
+            </div>
+        {/if}
+    {/if}
+</div>
+
+<style>
+    .results { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+    .warning { padding: 12px; border-radius: 8px; font-size: 0.9rem; font-weight: 500; }
+    .warning.red { background: rgba(255, 82, 82, 0.15); border: 1px solid #ff5252; color: #ff5252; }
+    .warning.orange { background: rgba(255, 171, 64, 0.15); border: 1px solid #ffab40; color: #ffab40; }
+    .warning.amber { background: rgba(255, 193, 7, 0.15); border: 1px solid #ffc107; color: #ffc107; }
+
+    .card { padding: 16px; border-radius: 12px; border: 2px solid transparent; background: #2a2a2a; }
+    .card h3 { margin: 0 0 6px 0; font-size: 1.15rem; }
+    .subtitle { margin: 0 0 12px 0; font-size: 0.85rem; color: #aaa; }
+    ul { margin: 0; padding-left: 20px; color: #fff; }
+    li { font-size: 1.1rem; padding: 3px 0; font-weight: 500; }
+
+    .base-card { border-color: #4caf50; }
+    .base-card h3 { color: #4caf50; }
+    .delta-card { border-color: #2196f3; }
+    .delta-card h3 { color: #2196f3; }
+    .ready-card { border-color: #4caf50; text-align: center; }
+    .ready-card h3 { color: #4caf50; }
+    .empty-plates { color: #888; font-style: italic; }
+</style>
+
+
+
+================================================================
+File: src/components/WeightInputs.svelte
+================================================================
+<script>
+    let { weightA = $bindable(), weightB = $bindable() } = $props();
+</script>
+
+<div class="inputs">
+    <div class="input-group">
+        <label for="wa">Partner 1 Weight (kg)</label>
+        <input id="wa" type="number" bind:value={weightA} placeholder="e.g. 50" min="0" step="1" />
+    </div>
+    <div class="input-group">
+        <label for="wb">Partner 2 Weight (kg)</label>
+        <input id="wb" type="number" bind:value={weightB} placeholder="e.g. 80" min="0" step="1" />
+    </div>
+</div>
+
+<style>
+    .inputs { display: flex; flex-direction: column; gap: 12px; }
+    .input-group { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 0.85rem; font-weight: 600; color: #ccc; }
+    input {
+        padding: 14px; border-radius: 8px; border: none;
+        background: #333; color: white; font-size: 1.2rem; font-weight: bold;
+    }
+    input:focus { outline: 2px solid #ff9800; }
+</style>
+
+
+
+================================================================
+File: src/lib/calculator.js
+================================================================
+export function defaultPlateInventory() {
+    return [
+        { weight: 25, available: true },
+        { weight: 20, available: true },
+        { weight: 15, available: true },
+        { weight: 10, available: true },
+        { weight: 5, available: true },
+        { weight: 2.5, available: true },
+        { weight: 1.25, available: true },
+    ];
+}
+
+export function assignPlates(targetWeightPerSide, inventory) {
+    const available = inventory
+        .filter((p) => p.available)
+        .sort((a, b) => b.weight - a.weight);
+
+    if (available.length === 0 || targetWeightPerSide <= 0) {
+        return {
+            plates: {},
+            achievedWeight: 0,
+            exactMatch: targetWeightPerSide === 0,
+            shortfall: Math.max(0, targetWeightPerSide)
+        };
+    }
+
+    const plates = {};
+    let remaining = targetWeightPerSide;
+    let achieved = 0;
+
+    for (const plate of available) {
+        if (remaining <= 0) break;
+        let count = Math.floor(remaining / plate.weight);
+        if (count > 0) {
+            count = Math.min(count, 100);
+            plates[plate.weight] = count;
+            achieved += plate.weight * count;
+            remaining -= plate.weight * count;
+        }
+    }
+
+    const exactMatch = remaining <= 0.0001;
+    const shortfall = Math.max(0, remaining);
+
+    return { plates, achievedWeight: achieved, exactMatch, shortfall };
+}
+
+export function computePartnerDelta(weightA, weightB, barWeight, inventory) {
+    if (!weightA || !weightB || isNaN(weightA) || isNaN(weightB)) return null;
+
+    const wA = parseFloat(weightA);
+    const wB = parseFloat(weightB);
+
+    // Auto-determine base (lighter) and top (heavier) weights
+    const lighter = Math.min(wA, wB);
+    const heavier = Math.max(wA, wB);
+
+    if (lighter < barWeight) return { invalidBar: true };
+
+    // 1. Calculate base plates for lighter person
+    const lighterPlatePerSide = (lighter - barWeight) / 2.0;
+    const baseAssignment = assignPlates(lighterPlatePerSide, inventory);
+
+    // 2. Calculate transition plates for heavier person
+    const heavierPlatePerSide = (heavier - barWeight) / 2.0;
+    
+    // We calculate delta based on what was ACTUALLY achieved by the base setup
+    const deltaPerSide = heavierPlatePerSide - baseAssignment.achievedWeight;
+    const deltaAssignment = assignPlates(deltaPerSide, inventory);
+
+    const oddDistribution = hasOddDistribution(lighter, heavier, barWeight, inventory);
+
+    return {
+        lighterTotal: lighter,
+        heavierTotal: heavier,
+        invalidBar: false,
+        oddDistribution,
+        baseAssignment,
+        deltaAssignment,
+        deltaPerSide
+    };
+}
+
+function hasOddDistribution(wA, wB, barWeight, inventory) {
+    const hasSmallPlates = inventory.some(p => p.available && p.weight <= 1.25);
+    for (const total of [wA, wB]) {
+        if (total < barWeight) continue;
+        const excess = total - barWeight;
+        if (excess % 2 !== 0 && !hasSmallPlates) return true;
+    }
+    return false;
+}
+
+
+
+================================================================
+File: src/lib/index.js
+================================================================
+// place files you want to import through the `$lib` alias in this folder.
+
+
+
+================================================================
+File: src/routes/+layout.svelte
+================================================================
+<script>
+    let { children } = $props();
+</script>
+
+{@render children()}
+
+
+
+
+================================================================
+File: src/routes/+page.svelte
+================================================================
+<script>
+    import { defaultPlateInventory, computePartnerDelta } from '$lib/calculator.js';
+    import BarSelector from '../components/BarSelector.svelte';
+    import Inventory from '../components/Inventory.svelte';
+    import WeightInputs from '../components/WeightInputs.svelte';
+    import Results from '../components/Results.svelte';
+
+    // Svelte 5 Reactive State Runes
+    let barWeight = $state(20);
+    let inventory = $state(defaultPlateInventory());
+    let weightA = $state('');
+    let weightB = $state('');
+
+    // Svelte 5 Derived computation (auto-recalculates if any inputs change)
+    let results = $derived(computePartnerDelta(weightA, weightB, barWeight, inventory));
+</script>
+
+<main class="app-container">
+    <header>
+        <h1>🏋️ Gym Partner</h1>
+    </header>
+    
+    <div class="content">
+        <BarSelector bind:barWeight />
+        <Inventory bind:inventory />
+        <WeightInputs bind:weightA bind:weightB />
+        
+        {#if results}
+            <Results {results} {barWeight} />
+        {/if}
+    </div>
+</main>
+
+<style>
+    /* Global styles matching Flutter dark theme */
+    :global(body) {
+        background-color: #121212;
+        color: white;
+        font-family: system-ui, -apple-system, sans-serif;
+        margin: 0;
+        padding: 0;
+    }
+    .app-container {
+        max-width: 500px;
+        margin: 0 auto;
+        padding: 1.5rem;
+    }
+    header h1 {
+        text-align: center;
+        font-size: 1.75rem;
+        margin-bottom: 1.5rem;
+    }
+    .content {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+    }
+</style>
+
+
+
+
